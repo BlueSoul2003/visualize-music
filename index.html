@@ -1,0 +1,958 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Resonance Sanctuary — 音画双向交互乐器</title>
+  <style>
+    :root {
+      --bg: #07090e;
+      --panel: rgba(12, 15, 22, 0.68);
+      --border: rgba(255, 255, 255, 0.13);
+      --text: #f3efe8;
+      --muted: rgba(243, 239, 232, 0.66);
+      --accent: #eab055;
+    }
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100vw;
+      height: 100vh;
+      cursor: crosshair;
+      touch-action: none;
+    }
+    canvas.orbit-mode { cursor: grab; }
+    canvas.orbit-mode:active { cursor: grabbing; }
+
+    .hud {
+      position: fixed;
+      top: 18px;
+      left: 18px;
+      z-index: 10;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      width: 332px;
+      padding: 15px 16px;
+      border-radius: 16px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      box-shadow: 0 18px 48px rgba(0, 0, 0, 0.48);
+    }
+    .top-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+    }
+    h1 {
+      margin: 0;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+    }
+    .fps {
+      font-size: 11px;
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+    }
+    .guide {
+      font-size: 11.5px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+    .guide b {
+      color: var(--text);
+      font-weight: 500;
+    }
+    .seg-label {
+      font-size: 10px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .btn-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 6px;
+    }
+    .btn-row {
+      display: flex;
+      gap: 6px;
+    }
+    button {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text);
+      border-radius: 9px;
+      padding: 7px 8px;
+      font-size: 11px;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+    button:hover {
+      background: rgba(255, 255, 255, 0.12);
+    }
+    button.active {
+      border-color: var(--accent);
+      background: rgba(234, 176, 85, 0.22);
+      color: #fff8eb;
+    }
+    .btn-row button { flex: 1; }
+
+    .meter-bar {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      padding-top: 2px;
+    }
+    .meter {
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.09);
+      overflow: hidden;
+    }
+    .meter > i {
+      display: block;
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #e8a84a, #ffd992);
+      transition: width 0.04s linear;
+    }
+
+    .note-pill {
+      position: fixed;
+      left: 50%;
+      bottom: 24px;
+      transform: translateX(-50%);
+      z-index: 10;
+      padding: 9px 20px;
+      border-radius: 999px;
+      background: rgba(12, 15, 22, 0.72);
+      border: 1px solid var(--border);
+      backdrop-filter: blur(14px);
+      font-size: 12px;
+      letter-spacing: 0.12em;
+      color: var(--text);
+      pointer-events: none;
+      transition: opacity 0.35s ease, transform 0.25s ease;
+    }
+    .note-pill .accent {
+      color: var(--accent);
+      margin-right: 8px;
+      font-weight: 600;
+    }
+
+    #error {
+      position: fixed;
+      inset: 20px;
+      z-index: 40;
+      display: none;
+      padding: 18px;
+      overflow: auto;
+      border-radius: 12px;
+      background: rgba(30, 8, 12, 0.94);
+      border: 1px solid #f04438;
+      color: #ffd5d2;
+      font-family: ui-monospace, Consolas, monospace;
+      font-size: 12px;
+      white-space: pre-wrap;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+
+  <div class="hud">
+    <div class="top-row">
+      <h1>RESONANCE SANCTUARY</h1>
+      <span class="fps" id="fps">-- FPS</span>
+    </div>
+    <div class="guide">
+      <b>左键点击 / 划过水面</b>：激起发光涟漪并弹奏水琴<br/>
+      <b>点击石柱 / 键盘 A–K</b>：点亮石柱并敲响八音编钟<br/>
+      <b>点击悬浮晶体 / 空格键</b>：共鸣颂钵和弦与金环脉冲<br/>
+      <b>右键拖拽（或 Shift+拖拽）</b>：环绕旋转视角
+    </div>
+    <div>
+      <div class="seg-label">音阶与天色氛围 (1 / 2 / 3)</div>
+      <div class="btn-grid" id="scaleBtns">
+        <button data-scale="0" class="active">五声 · 暮金</button>
+        <button data-scale="1">平调 · 靛夜</button>
+        <button data-scale="2">利底亚 · 极光</button>
+      </div>
+    </div>
+    <div class="btn-row">
+      <button id="droneBtn">环境铺底音: 关</button>
+      <button id="orbitBtn">模式: 演奏</button>
+      <button id="resBtn">画质: 自动</button>
+    </div>
+    <div class="meter-bar" title="实时声波回传能量 (低 / 中 / 高频)">
+      <div class="meter"><i id="mBass"></i></div>
+      <div class="meter"><i id="mMid"></i></div>
+      <div class="meter"><i id="mHigh"></i></div>
+    </div>
+  </div>
+
+  <div class="note-pill" id="notePill">
+    <span class="accent">READY</span>点击水面、石柱或悬浮晶体开始演奏
+  </div>
+
+  <pre id="error"></pre>
+
+  <script>
+    const SHADER_BODY = "// Resonance Sanctuary \u2014 Optimized 60FPS Bi-Directional Audio-Visual Instrument Shader\n// Host provides:\n//   iResolution, iTime, iFrame\n//   uCamPos (vec3), uCamTarget (vec3)\n//   uAudio (vec4: bass, mid, high, energy from Web Audio AnalyserNode)\n//   uRipples[8] (vec4: worldX, worldZ, birthTime, pitchNorm)\n//   uCorePulse (float: 0..1), uPillarAngle (float), uPillarPulse (float)\n//   uMood (float: 0=Golden Pentatonic, 1=Indigo Hirajoshi, 2=Aurora Lydian)\n\n// Library code below is bundled from shader-skills (MIT): https://github.com/gokayfem/shader-skills\n// ---- shader-skills library: common ----\nconst float PI  = 3.14159265358979;\nconst float TAU = 6.28318530717959;\n// Clamp to [0,1].\nfloat saturate(float x) { return clamp(x, 0.0, 1.0); }\nvec3 saturate(vec3 x) { return clamp(x, 0.0, 1.0); }\n// Squared length.\nfloat dot2(vec2 v) { return dot(v, v); }\nfloat dot2(vec3 v) { return dot(v, v); }\n// 2D rotation matrix. `rot2(a) * v` rotates v counter-clockwise by a radians. (cos, sin) is renormalized because GLSL ES leaves trig precision undefined: on SwiftShader and some mobile GPUs a raw cos/sin pair is far enough from unit length that rotations stop preserving distances.\nmat2 rot2(float a) {\n    vec2 cs = normalize(vec2(cos(a), sin(a)));\n    return mat2(cs.x, cs.y, -cs.y, cs.x);\n}\n\n// ---- shader-skills library: hash ----\n// PCG-style 1D integer hash.\nuint pcgHash(uint v) {\n    uint state = v * 747796405u + 2891336453u;\n    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;\n    return (word >> 22u) ^ word;\n}\n// 3D integer hash, three decorrelated outputs.\nuvec3 pcg3d(uvec3 v) {\n    v = v * 1664525u + 1013904223u;\n    v.x += v.y * v.z;\n    v.y += v.z * v.x;\n    v.z += v.x * v.y;\n    v ^= v >> 16u;\n    v.x += v.y * v.z;\n    v.y += v.z * v.x;\n    v.z += v.x * v.y;\n    return v;\n}\n// Map a uint to [0,1) using the top 24 bits, so the result can never round up to 1.0.\nfloat uintToUnit(uint h) { return float(h >> 8u) * (1.0 / 16777216.0); }\nvec2 uintToUnit(uvec2 h) { return vec2(h >> 8u) * (1.0 / 16777216.0); }\nvec3 uintToUnit(uvec3 h) { return vec3(h >> 8u) * (1.0 / 16777216.0); }\nvec4 uintToUnit(uvec4 h) { return vec4(h >> 8u) * (1.0 / 16777216.0); }\n// Random float in [0,1) for an integer-valued 2D input.\nfloat hash12(vec2 p) {\n    uvec2 q = uvec2(ivec2(floor(p)));\n    return uintToUnit(pcgHash(q.x + pcgHash(q.y)));\n}\n// Random vec2 in [0,1)^2 for an integer-valued 2D input.\nvec2 hash22(vec2 p) {\n    ivec2 q = ivec2(floor(p));\n    return uintToUnit(pcg3d(uvec3(q.x, q.y, 0x2545u))).xy;\n}\n// Random vec3 in [0,1)^3 for an integer-valued 3D input.\nvec3 hash33(vec3 p) { return uintToUnit(pcg3d(uvec3(ivec3(floor(p))))); }\n\n// ---- shader-skills library: noise ----\n// Quintic fade 6t^5 - 15t^4 + 10t^3: C2-continuous interpolation weights for lattice noise.\nvec2 quinticFade(vec2 f) { return f * f * f * (f * (f * 6.0 - 15.0) + 10.0); }\nvec3 quinticFade(vec3 f) { return f * f * f * (f * (f * 6.0 - 15.0) + 10.0); }\n// Derivative of quinticFade: 30 t^2 (t - 1)^2.\nvec2 quinticFadeDeriv(vec2 f) { return 30.0 * f * f * (f * (f - 2.0) + 1.0); }\nvec3 quinticFadeDeriv(vec3 f) { return 30.0 * f * f * (f * (f - 2.0) + 1.0); }\n// Unit gradient for a 2D lattice point.\nvec2 latticeGradient(vec2 cell) {\n    float a = TAU * hash12(cell);\n    return vec2(cos(a), sin(a));\n}\n// 2D gradient (Perlin-style) noise with analytic derivatives. Returns vec3(value, d/dx, d/dy). Gradient noise has less grid-aligned blockiness than value noise. Prefer it for fBm.\nvec3 gradientNoiseD(vec2 p) {\n    vec2 i = floor(p), f = fract(p);\n    vec2 u = quinticFade(f), du = quinticFadeDeriv(f);\n    vec2 ga = latticeGradient(i);\n    vec2 gb = latticeGradient(i + vec2(1.0, 0.0));\n    vec2 gc = latticeGradient(i + vec2(0.0, 1.0));\n    vec2 gd = latticeGradient(i + vec2(1.0, 1.0));\n    float va = dot(ga, f);\n    float vb = dot(gb, f - vec2(1.0, 0.0));\n    float vc = dot(gc, f - vec2(0.0, 1.0));\n    float vd = dot(gd, f - vec2(1.0, 1.0));\n    float k = va - vb - vc + vd;\n    float value = va + u.x * (vb - va) + u.y * (vc - va) + u.x * u.y * k;\n    vec2 deriv = ga + u.x * (gb - ga) + u.y * (gc - ga) + u.x * u.y * (ga - gb - gc + gd)\n               + du * (vec2(vb - va, vc - va) + u.yx * k);\n    return vec3(value, deriv);\n}\n// 2D gradient noise.\nfloat gradientNoise(vec2 p) { return gradientNoiseD(p).x; }\n// Dot product of a hashed 3D gradient with the offset to its lattice corner.\nfloat latticeGradDot(vec3 cell, vec3 corner, vec3 f) {\n    vec3 g = hash33(cell + corner) * 2.0 - 1.0;\n    return dot(g, f - corner);\n}\n// 3D gradient noise.\nfloat gradientNoise(vec3 p) {\n    vec3 i = floor(p), f = fract(p);\n    vec3 u = quinticFade(f);\n    return mix(mix(mix(latticeGradDot(i, vec3(0, 0, 0), f), latticeGradDot(i, vec3(1, 0, 0), f), u.x),\n                   mix(latticeGradDot(i, vec3(0, 1, 0), f), latticeGradDot(i, vec3(1, 1, 0), f), u.x), u.y),\n               mix(mix(latticeGradDot(i, vec3(0, 0, 1), f), latticeGradDot(i, vec3(1, 0, 1), f), u.x),\n                   mix(latticeGradDot(i, vec3(0, 1, 1), f), latticeGradDot(i, vec3(1, 1, 1), f), u.x), u.y), u.z);\n}\n// 3D gradient noise with analytic derivatives. Returns vec4(value, d/dx, d/dy, d/dz); value equals gradientNoise(p). The trilinear blend is expanded as a polynomial in the fade weights, so the gradient is the same blend of the corner gradients plus the chain-rule term of the fade.\nvec4 gradientNoiseD(vec3 p) {\n    vec3 i = floor(p), f = fract(p);\n    vec3 u = quinticFade(f), du = quinticFadeDeriv(f);\n    vec3 g000 = hash33(i) * 2.0 - 1.0;\n    vec3 g100 = hash33(i + vec3(1, 0, 0)) * 2.0 - 1.0;\n    vec3 g010 = hash33(i + vec3(0, 1, 0)) * 2.0 - 1.0;\n    vec3 g110 = hash33(i + vec3(1, 1, 0)) * 2.0 - 1.0;\n    vec3 g001 = hash33(i + vec3(0, 0, 1)) * 2.0 - 1.0;\n    vec3 g101 = hash33(i + vec3(1, 0, 1)) * 2.0 - 1.0;\n    vec3 g011 = hash33(i + vec3(0, 1, 1)) * 2.0 - 1.0;\n    vec3 g111 = hash33(i + vec3(1, 1, 1)) * 2.0 - 1.0;\n    float v000 = dot(g000, f);\n    float v100 = dot(g100, f - vec3(1, 0, 0));\n    float v010 = dot(g010, f - vec3(0, 1, 0));\n    float v110 = dot(g110, f - vec3(1, 1, 0));\n    float v001 = dot(g001, f - vec3(0, 0, 1));\n    float v101 = dot(g101, f - vec3(1, 0, 1));\n    float v011 = dot(g011, f - vec3(0, 1, 1));\n    float v111 = dot(g111, f - vec3(1, 1, 1));\n    // value = v000 + kx u.x + ky u.y + kz u.z + kxy u.x u.y + kyz u.y u.z + kzx u.z u.x + kxyz u.x u.y u.z\n    float kx = v100 - v000, ky = v010 - v000, kz = v001 - v000;\n    float kxy = v000 - v100 - v010 + v110;\n    float kyz = v000 - v010 - v001 + v011;\n    float kzx = v000 - v100 - v001 + v101;\n    float kxyz = -v000 + v100 + v010 - v110 + v001 - v101 - v011 + v111;\n    float value = v000 + kx * u.x + ky * u.y + kz * u.z\n                + kxy * u.x * u.y + kyz * u.y * u.z + kzx * u.z * u.x + kxyz * u.x * u.y * u.z;\n    vec3 grad = g000 + (g100 - g000) * u.x + (g010 - g000) * u.y + (g001 - g000) * u.z\n              + (g000 - g100 - g010 + g110) * u.x * u.y\n              + (g000 - g010 - g001 + g011) * u.y * u.z\n              + (g000 - g100 - g001 + g101) * u.z * u.x\n              + (-g000 + g100 + g010 - g110 + g001 - g101 - g011 + g111) * u.x * u.y * u.z\n              + du * vec3(kx + kxy * u.y + kzx * u.z + kxyz * u.y * u.z,\n                          ky + kxy * u.x + kyz * u.z + kxyz * u.x * u.z,\n                          kz + kyz * u.y + kzx * u.x + kxyz * u.x * u.y);\n    return vec4(value, grad);\n}\nconst int FBM_MAX_OCTAVES = 12;\n// Fractional Brownian motion over 2D gradient noise. Each octave is rotated to hide lattice alignment. persistence 0.5 is the classic look (H = 1). Lower is smoother, higher is rougher.\nfloat fbm(vec2 p, int octaves, float lacunarity, float persistence) {\n    const mat2 octaveRotation = mat2(0.8, 0.6, -0.6, 0.8);\n    float sum = 0.0, amp = 1.0, norm = 0.0;\n    for (int i = 0; i < FBM_MAX_OCTAVES; i++) {\n        if (i >= octaves) break;\n        sum += amp * gradientNoise(p);\n        norm += amp;\n        amp *= persistence;\n        p = lacunarity * (octaveRotation * p) + vec2(17.13, -3.71);\n    }\n    return 1.4 * sum / norm;\n}\n// 2D fBm with the usual defaults (lacunarity 2.01 so octave peaks never re-align, persistence 0.5).\nfloat fbm(vec2 p, int octaves) { return fbm(p, octaves, 2.01, 0.5); }\n// fBm over 3D gradient noise.\nfloat fbm(vec3 p, int octaves, float lacunarity, float persistence) {\n    const mat3 octaveRotation = mat3(0.00, 0.80, 0.60,\n                                     -0.80, 0.36, -0.48,\n                                     -0.60, -0.48, 0.64);\n    float sum = 0.0, amp = 1.0, norm = 0.0;\n    for (int i = 0; i < FBM_MAX_OCTAVES; i++) {\n        if (i >= octaves) break;\n        sum += amp * gradientNoise(p);\n        norm += amp;\n        amp *= persistence;\n        p = lacunarity * (octaveRotation * p) + vec3(17.13, -3.71, 5.29);\n    }\n    return sum / norm;\n}\n\n// ---- shader-skills library: sdf3d ----\n// Box with rounded edges. The outer size stays b; r is the edge radius (r <= min(b)).\nfloat sdRoundBox(vec3 p, vec3 b, float r) {\n    vec3 q = abs(p) - b + r;\n    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - r;\n}\n// Torus in the XZ plane. t.x = major radius, t.y = tube radius.\nfloat sdTorus(vec3 p, vec2 t) {\n    vec2 q = vec2(length(p.xz) - t.x, p.y);\n    return length(q) - t.y;\n}\n// Vertical capped cylinder from y = -h to y = +h, radius r.\nfloat sdCylinder(vec3 p, float h, float r) {\n    vec2 d = abs(vec2(length(p.xz), p.y)) - vec2(r, h);\n    return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));\n}\n// Capped cone (frustum) from y = -h (radius r1) to y = +h (radius r2). Set r2 = 0 for a pointed cone. Exact everywhere, including the base cap. Points below the base are outside.\nfloat sdCappedCone(vec3 p, float h, float r1, float r2) {\n    vec2 q = vec2(length(p.xz), p.y);\n    vec2 top = vec2(r2, h);\n    vec2 side = vec2(r2 - r1, 2.0 * h);\n    vec2 toCap = vec2(q.x - min(q.x, (q.y < 0.0) ? r1 : r2), abs(q.y) - h);\n    vec2 toSide = q - top + side * clamp(dot(top - q, side) / dot2(side), 0.0, 1.0);\n    float s = (toSide.x < 0.0 && toCap.y < 0.0) ? -1.0 : 1.0;\n    return s * sqrt(min(dot2(toCap), dot2(toSide)));\n}\n// Regular octahedron with \"radius\" s (vertex distance from center). Bound version.\nfloat sdOctahedron(vec3 p, float s) {\n    p = abs(p);\n    return (p.x + p.y + p.z - s) * 0.57735027;\n}\n\n// ---- shader-skills library: operators ----\n// Shape a with shape b cut out of it.\nfloat opSubtract(float a, float b) { return max(a, -b); }\n// Round a shape by r. Grows it outward; shrink the inner shape by r first to keep its size.\nfloat opRound(float d, float r) { return d - r; }\n\n// ---- shader-skills library: domain ----\n// Polar repetition into n sectors around the origin. Returns the point rotated into the sector centered on +X. Single evaluation: exact for shapes symmetric about their sector's center line. For asymmetric or per-sector-varying shapes, evaluate this sector and its neighbor and take the min (see references/sdf-library-guide.md).\nvec2 domPolar(vec2 p, float n) {\n    if (dot(p, p) < 1e-20) return p;\n    float sector = TAU / n;\n    float id = floor(atan(p.y, p.x) / sector + 0.5);\n    return rot2(-id * sector) * p;\n}\n\n// ---- shader-skills library: raymarch ----\n#define ZERO (min(iFrame, 0))\nvec2 map(vec3 p);\n// Surface normal from 4 tetrahedral samples (cheaper than 6 central differences, and still centered). eps should scale with distance, e.g. 0.0005 * t: that filters distant detail and avoids sparkling.\nvec3 calcNormal(vec3 p, float eps) {\n    vec3 n = vec3(0.0);\n    for (int i = ZERO; i < 4; i++) {\n        vec3 e = 0.5773 * (2.0 * vec3((((i + 3) >> 1) & 1), ((i >> 1) & 1), (i & 1)) - 1.0);\n        n += e * map(p + e * eps).x;\n    }\n    return normalize(n);\n}\n// Ambient occlusion from 5 distance samples along the normal. Compares the expected distance with the actual one. scale is the sampling reach in scene units (about 0.12 for a unit-sized object). Returns 0 (occluded) .. 1 (open).\nfloat calcAO(vec3 p, vec3 n, float scale) {\n    float occ = 0.0;\n    float weight = 1.0;\n    for (int i = ZERO; i < 5; i++) {\n        float h = 0.01 + scale * float(i) / 4.0;\n        float d = map(p + h * n).x;\n        occ += (h - d) * weight;\n        weight *= 0.95;\n    }\n    return clamp(1.0 - 3.0 * occ / max(scale / 0.12, 1e-3), 0.0, 1.0);\n}\n\n// ---- shader-skills library: intersect ----\n// Ray vs plane dot(p, n) + h = 0 (unit n). Returns t, which is negative when the plane is behind the ray or parallel to it.\nfloat iPlane(vec3 ro, vec3 rd, vec3 n, float h) {\n    float denom = dot(rd, n);\n    if (abs(denom) < 1e-8) return -1.0;\n    return -(dot(ro, n) + h) / denom;\n}\n\n// ---- shader-skills library: camera ----\n// Camera-to-world matrix looking from ro toward ta, with roll in radians. Columns are (right, up, forward).\nmat3 cameraMatrix(vec3 ro, vec3 ta, float roll) {\n    vec3 w = normalize(ta - ro);\n    vec3 up = vec3(sin(roll), cos(roll), 0.0);\n    vec3 u = normalize(cross(w, up));\n    vec3 v = cross(u, w);\n    return mat3(u, v, w);\n}\n// Focal length (the z of the view-space ray) for a vertical field of view in degrees.\nfloat fovToFocal(float fovDegrees) { return 1.0 / tan(radians(fovDegrees) * 0.5); }\n// Primary ray direction for screen point uv. focal is about 1.5-2.5 for natural framing (see fovToFocal).\nvec3 cameraRay(mat3 cam, vec2 uv, float focal) {\n    return normalize(cam * vec3(uv, focal));\n}\n\n// ---- shader-skills library: shading ----\n// Schlick Fresnel. u is VoH for lights and NoV for environment reflections and rims. f0 = 0.04 for dielectrics (plastic, skin, stone, water ~0.02); for metals f0 = base color.\nvec3 fresnelSchlick(float u, vec3 f0) {\n    float m = clamp(1.0 - u, 0.0, 1.0);\n    float m2 = m * m;\n    return f0 + (1.0 - f0) * (m2 * m2 * m);\n}\n// GGX / Trowbridge-Reitz normal distribution. alpha = roughness^2.\nfloat distributionGGX(float NoH, float alpha) {\n    float a2 = alpha * alpha;\n    float d = NoH * NoH * (a2 - 1.0) + 1.0;\n    return a2 / (PI * d * d);\n}\n// Height-correlated Smith visibility. Already contains the 1 / (4 NoL NoV) term.\nfloat visibilitySmithGGX(float NoV, float NoL, float alpha) {\n    float a2 = alpha * alpha;\n    float gv = NoL * sqrt(NoV * NoV * (1.0 - a2) + a2);\n    float gl = NoV * sqrt(NoL * NoL * (1.0 - a2) + a2);\n    return 0.5 / max(gv + gl, 1e-6);\n}\n// Microfacet specular for one light: pi * D * V * F * NoL (artist units). roughness is perceptual, in [0,1].\nvec3 specularGGX(vec3 n, vec3 v, vec3 l, float roughness, vec3 f0) {\n    vec3 h = normalize(v + l);\n    float NoL = clamp(dot(n, l), 0.0, 1.0);\n    float NoV = max(dot(n, v), 1e-4);\n    float NoH = clamp(dot(n, h), 0.0, 1.0);\n    float VoH = clamp(dot(v, h), 0.0, 1.0);\n    float alpha = max(roughness, 0.045);\n    alpha *= alpha;\n    return PI * distributionGGX(NoH, alpha) * visibilitySmithGGX(NoV, NoL, alpha) * fresnelSchlick(VoH, f0) * NoL;\n}\n// Complete metallic-roughness shading for one light (diffuse + specular, NoL included, artist units). Multiply by light color and shadow. Keep albedo around 0.05-0.7 (linear); brighten lights, not albedo.\nvec3 shadePBR(vec3 n, vec3 v, vec3 l, vec3 albedo, float roughness, float metallic) {\n    vec3 f0 = mix(vec3(0.04), albedo, metallic);\n    float NoL = clamp(dot(n, l), 0.0, 1.0);\n    vec3 F = fresnelSchlick(max(dot(n, v), 0.0), f0);\n    vec3 diffuse = albedo * (1.0 - metallic) * (1.0 - F) * NoL;\n    return diffuse + specularGGX(n, v, l, roughness, f0);\n}\n// Split-sum environment specular without a lookup texture (Karis 2014, after Lazarov). Multiply by the sky or environment color in the reflection direction.\nvec3 envBRDFApprox(vec3 f0, float NoV, float roughness) {\n    vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);\n    float a = min(r.x * r.x, exp2(-9.28 * NoV)) * r.x + r.y;\n    vec2 ab = vec2(-1.04, 1.04) * a + r.zw;\n    return f0 * ab.x + ab.y;\n}\n// Hemisphere light: sky color from above blended to ground color from below.\nvec3 hemisphereLight(vec3 n, vec3 skyColor, vec3 groundColor) {\n    return mix(groundColor, skyColor, 0.5 + 0.5 * n.y);\n}\n// Rim light from the viewing angle: strongest at silhouettes.\nfloat rimLight(vec3 n, vec3 v, float power) {\n    return pow(clamp(1.0 - dot(n, v), 0.0, 1.0), power);\n}\n\n// ---- shader-skills library: color ----\n// Exact sRGB decode (EOTF): encoded [0,1] -> linear.\nvec3 srgbToLinear(vec3 c) {\n    c = max(c, 0.0);\n    return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));\n}\n// Exact sRGB encode (OETF): linear -> display [0,1]. Apply exactly once, after tonemapping. pow(c, 1/2.2) is visibly wrong near black (0.001 encodes to 0.013 here vs 0.043 with 2.2).\nvec3 linearToSrgb(vec3 c) {\n    c = max(c, 0.0);\n    return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));\n}\n// Oklab -> linear sRGB. The result can fall outside [0,1] for saturated colors, so clamp after tonemapping.\nvec3 oklabToLinearSrgb(vec3 lab) {\n    vec3 lms = lab * mat3(1.0, 0.3963377774, 0.2158037573,\n                          1.0, -0.1055613458, -0.0638541728,\n                          1.0, -0.0894841775, -1.2914855480);\n    lms = lms * lms * lms;\n    return lms * mat3(4.0767416621, -3.3077115913, 0.2309699292,\n                      -1.2684380046, 2.6097574011, -0.3413193965,\n                      -0.0041960863, -0.7034186147, 1.7076147010);\n}\n// OkLCh (lightness, chroma, hue in radians) -> linear sRGB. Hue sweeps keep lightness constant. L about 0.4-0.9, C about 0.05-0.2 stays mostly in gamut.\nvec3 oklchToLinearSrgb(vec3 lch) {\n    return oklabToLinearSrgb(vec3(lch.x, lch.y * cos(lch.z), lch.y * sin(lch.z)));\n}\n// Approximate linear sRGB color of a blackbody at temperature kelvin (1000-15000 K), normalized to max channel 1. Uses the Krystek (1985) Planckian-locus fit -> XYZ -> sRGB.\nvec3 blackbody(float kelvin) {\n    float T = clamp(kelvin, 1000.0, 15000.0);\n    float u = (0.860117757 + 1.54118254e-4 * T + 1.28641212e-7 * T * T) / (1.0 + 8.42420235e-4 * T + 7.08145163e-7 * T * T);\n    float v = (0.317398726 + 4.22806245e-5 * T + 4.20481691e-8 * T * T) / (1.0 - 2.89741816e-5 * T + 1.61456053e-7 * T * T);\n    float x = 3.0 * u / (2.0 * u - 8.0 * v + 4.0);\n    float y = 2.0 * v / (2.0 * u - 8.0 * v + 4.0);\n    vec3 xyz = vec3(x / y, 1.0, (1.0 - x - y) / y);\n    vec3 rgb = xyz * mat3(3.2406, -1.5372, -0.4986,\n                          -0.9689, 1.8758, 0.0415,\n                          0.0557, -0.2040, 1.0570);\n    rgb = max(rgb, 0.0);\n    return rgb / max(max(rgb.r, rgb.g), max(rgb.b, 1e-6));\n}\n\n// ---- shader-skills library: tonemap ----\n// AgX: log encoding plus a sigmoid inside an inset/outset gamut. Mid-grey 0.18 maps to about 0.5 display. Minimal implementation after Troy Sobotka's AgX and Benjamin Wrensch's polynomial fit (both MIT).\nvec3 tonemapAgX(vec3 c) {\n    const mat3 inset = mat3(0.842479062253094, 0.0423282422610123, 0.0423756549057051,\n                            0.0784335999999992, 0.878468636469772, 0.0784336,\n                            0.0792237451477643, 0.0791661274605434, 0.879142973793104);\n    const mat3 outset = mat3(1.19687900512017, -0.0528968517574562, -0.0529716355144438,\n                             -0.0980208811401368, 1.15190312990417, -0.0980434501171241,\n                             -0.0990297440797205, -0.0989611768448433, 1.15107367264116);\n    const float minEv = -12.47393, maxEv = 4.026069;\n    c = inset * max(c, 0.0);\n    c = clamp((log2(max(c, 1e-10)) - minEv) / (maxEv - minEv), 0.0, 1.0);\n    vec3 x2 = c * c, x4 = x2 * x2;\n    c = 15.5 * x4 * x2 - 40.14 * x4 * c + 31.96 * x4 - 6.868 * x2 * c + 0.4298 * x2 + 0.1191 * c - 0.00232;\n    c = outset * c;\n    return pow(max(c, 0.0), vec3(2.2));\n}\n\n// ---- shader-skills library: volume ----\n// Analytic height fog for density a * exp(-b * y) along the ray segment [0, t]. Thick near the ground, thin above. Returns the fog amount in [0,1].\nfloat heightFog(vec3 ro, vec3 rd, float t, float a, float b) {\n    float base = a * exp(-ro.y * b);\n    float amount = (abs(rd.y) < 1e-4) ? base * t\n                                       : base * (1.0 - exp(-t * rd.y * b)) / (rd.y * b);\n    return 1.0 - exp(-max(amount, 0.0));\n}\n\n// ---- shader-skills library: atmosphere ----\n// Cheap analytic sky: horizon-to-zenith gradient, darker ground below the horizon, sun glow lobes. Returns linear radiance (roughly 0-2; the glow can exceed 1 near the sun).\nvec3 simpleSky(vec3 rd, vec3 sunDir) {\n    float y = max(rd.y, 0.0);\n    vec3 zenith = vec3(0.12, 0.28, 0.62);\n    vec3 horizon = vec3(0.62, 0.74, 0.88);\n    vec3 col = mix(horizon, zenith, pow(y, 0.5));\n    col = mix(col, vec3(0.28, 0.26, 0.24), 1.0 - smoothstep(-0.08, 0.0, rd.y));\n    float mu = max(dot(rd, sunDir), 0.0);\n    col += vec3(1.0, 0.75, 0.45) * (0.25 * pow(mu, 8.0) + 0.6 * pow(mu, 64.0) + 2.0 * pow(mu, 512.0));\n    return col;\n}\n// Sun disk with antialiased edge and limb darkening (Neckel 1996). angularRadius in radians (the real sun is 0.00476; art often uses 3-10x). pixelAngle is the angular size of a pixel (about 2 / (iResolution.y * focal)). Returns a 0..1 shape tinted by limb darkening; multiply by a bright sun color (10-50).\nvec3 sunDisk(vec3 rd, vec3 sunDir, float angularRadius, float pixelAngle) {\n    float ang = acos(clamp(dot(rd, sunDir), -1.0, 1.0));\n    float edge = 1.0 - smoothstep(angularRadius - pixelAngle, angularRadius + pixelAngle, ang);\n    float r = clamp(ang / angularRadius, 0.0, 1.0);\n    float muLimb = sqrt(max(1.0 - r * r, 0.0));\n    vec3 limb = pow(vec3(muLimb), vec3(0.397, 0.503, 0.652));\n    return edge * limb;\n}\n\n// ---- shader-skills library: post ----\n// Natural (cos^4) vignette for a pinhole camera: uv is the screen point, focal the camera focal length. Wider lenses vignette more. Multiply HDR color before tonemapping.\nfloat vignette(vec2 uv, float focal) {\n    float f2 = focal * focal;\n    float k = f2 / (f2 + dot(uv, uv));\n    return k * k;\n}\n// Triangular-PDF dither of +-1 LSB for 8-bit output. Add AFTER linearToSrgb, right before writing fragColor.\nvec3 ditherTPDF(vec2 fragCoord, int frame) {\n    vec2 r = hash22(vec2(floor(fragCoord) + 7919.0 * float(frame % 1024)));\n    return vec3((r.x + r.y - 1.0) / 255.0);\n}\n\n// ---- shader ----\nconst float CAM_FOV_DEG      = 38.0;\nconst float EXPOSURE         = 1.12;\nconst float FOG_DENSITY      = 0.020;\nconst float FOG_FALLOFF      = 0.35;\nconst float CORE_BASE_Y      = 2.25;\n\n// Material IDs\nconst float MAT_CONCRETE     = 1.0;\nconst float MAT_BRASS        = 2.0;\nconst float MAT_CORE         = 3.0;\nconst float MAT_BASALT       = 4.0;\n\nvec2 minMat(vec2 a, vec2 b) {\n    return (a.x < b.x) ? a : b;\n}\n\nvec3 getCorePos(float t) {\n    return vec3(0.0, CORE_BASE_Y + 0.14 * sin(t * 0.9) + 0.12 * uCorePulse + 0.08 * uAudio.x, 0.0);\n}\n\nvec3 getSunDir() {\n    float elev = mix(0.24, 0.13, clamp(uMood * 0.5, 0.0, 1.0));\n    float azim = -2.30 + 0.35 * uMood;\n    float ce = cos(elev);\n    return normalize(vec3(cos(azim) * ce, sin(elev), sin(azim) * ce));\n}\n\nvec3 pitchColor(float pitchNorm) {\n    float hue = mix(0.75, 4.25, clamp(pitchNorm, 0.0, 1.0)) + uMood * 0.85;\n    return max(oklchToLinearSrgb(vec3(0.76, 0.16, hue)), vec3(0.0));\n}\n\n// -----------------------------------------------------------------------------\n// Bounding-Culled Scene SDF: vec2(distance, materialId)\n// -----------------------------------------------------------------------------\nvec2 map(vec3 p) {\n    float t = iTime;\n    vec2 res = vec2(1e5, 0.0);\n\n    // Cheap outer bounding sphere around the central sanctuary\n    float dTempleBound = length(p - vec3(0.0, 2.20, 0.0)) - 4.35;\n    if (dTempleBound < 0.25) {\n        // 1. Stepped Floating Concrete Plinth\n        float dPlinth = 1e5;\n        if (p.y < 1.05) {\n            float dStep0 = sdRoundBox(p - vec3(0.0, 0.14, 0.0), vec3(2.85, 0.10, 2.85), 0.03);\n            float dStep1 = sdRoundBox(p - vec3(0.0, 0.34, 0.0), vec3(2.35, 0.11, 2.35), 0.025);\n            float dStep2 = sdRoundBox(p - vec3(0.0, 0.54, 0.0), vec3(1.85, 0.10, 1.85), 0.02);\n            dPlinth = min(dStep0, min(dStep1, dStep2));\n            float dBasin = sdCylinder(p - vec3(0.0, 0.68, 0.0), 0.16, 1.15);\n            dPlinth = opSubtract(dPlinth, dBasin);\n        }\n\n        // 2. Eight Radial Fluted Tapered Columns\n        vec3 qCol = p;\n        qCol.xz = domPolar(qCol.xz, 8.0);\n        vec3 colLocal = qCol - vec3(1.92, 2.25, 0.0);\n        float dCol = sdCappedCone(colLocal, 1.80, 0.16, 0.125);\n        if (dCol < 0.08) {\n            float fluteAngle = atan(colLocal.z, colLocal.x + 1e-6);\n            dCol += 0.0055 * cos(fluteAngle * 10.0) * (1.0 - smoothstep(1.40, 1.65, abs(colLocal.y)));\n            float dColBase = sdCylinder(colLocal - vec3(0.0, -1.72, 0.0), 0.08, 0.20);\n            float dColCap  = sdCylinder(colLocal - vec3(0.0,  1.72, 0.0), 0.07, 0.18);\n            dCol = min(dCol, min(dColBase, dColCap));\n        }\n\n        // 3. Cantilevered Brutalist Roof Slab with Open Sky Oculus\n        float dRoof = 1e5;\n        if (p.y > 3.40) {\n            dRoof = sdRoundBox(p - vec3(0.0, 4.18, 0.0), vec3(2.55, 0.22, 2.55), 0.04);\n            float dOculus = sdCylinder(p - vec3(0.0, 4.18, 0.0), 0.35, 1.18);\n            dRoof = opSubtract(dRoof, dOculus);\n            float dRoofLip = sdRoundBox(p - vec3(0.0, 3.92, 0.0), vec3(2.15, 0.06, 2.15), 0.02);\n            dRoofLip = opSubtract(dRoofLip, sdCylinder(p - vec3(0.0, 3.92, 0.0), 0.20, 1.32));\n            dRoof = min(dRoof, dRoofLip);\n        }\n\n        float dConcrete = min(dPlinth, min(dCol, dRoof));\n        res = minMat(res, vec2(dConcrete, MAT_CONCRETE));\n\n        // 4. Brushed Brass Trim & Reactive Gyroscopic Rings (culled near center)\n        vec3 corePos = getCorePos(t);\n        vec3 pcRaw = p - corePos;\n        float rCore = length(pcRaw);\n        float dBrass = 1e5;\n        if (p.y < 1.0) {\n            dBrass = min(dBrass, sdTorus(p - vec3(0.0, 0.64, 0.0), vec2(1.18, 0.028)));\n        }\n        if (p.y > 3.6) {\n            dBrass = min(dBrass, sdTorus(p - vec3(0.0, 3.97, 0.0), vec2(1.20, 0.032)));\n        }\n        if (rCore < 1.45) {\n            vec3 r1 = pcRaw;\n            r1.yz = rot2(0.55 + t * 0.35 + uAudio.y * 0.6 + uCorePulse * 0.8) * r1.yz;\n            r1.xz = rot2(t * 0.24 + uAudio.x * 0.4) * r1.xz;\n            float dRing1 = sdTorus(r1, vec2(0.92 + 0.10 * uCorePulse + 0.06 * uAudio.y, 0.024 + 0.006 * uCorePulse));\n\n            vec3 r2 = pcRaw;\n            r2.xy = rot2(-0.65 - t * 0.42 - uAudio.z * 0.65 - uCorePulse * 0.9) * r2.xy;\n            r2.yz = rot2(0.40 + t * 0.28 + uAudio.y * 0.45) * r2.yz;\n            float dRing2 = sdTorus(r2, vec2(0.70 + 0.08 * uCorePulse, 0.018 + 0.005 * uAudio.x));\n            dBrass = min(dBrass, min(dRing1, dRing2));\n\n            // 5. Interactive Resonant Crystal Core\n            vec3 pc = pcRaw;\n            pc.xz = rot2(t * 0.55 + uCorePulse * 1.1) * pc.xz;\n            pc.xy = rot2(0.25 * sin(t * 0.7) + 0.35 * uCorePulse) * pc.xy;\n            float coreRadius = 0.45 + 0.11 * uCorePulse + 0.07 * uAudio.x;\n            float dCore = opRound(sdOctahedron(pc, coreRadius), 0.025);\n            res = minMat(res, vec2(dCore, MAT_CORE));\n        } else {\n            // Safe outer bound to core+rings so rays never overshoot\n            res = minMat(res, vec2(rCore - 1.15, MAT_BRASS));\n        }\n        res = minMat(res, vec2(dBrass, MAT_BRASS));\n    } else {\n        res = minMat(res, vec2(dTempleBound, MAT_CONCRETE));\n    }\n\n    // 6. Distant Minimalist Basalt Monoliths (annular bounding shell cull)\n    float rXZ = length(p.xz);\n    float dPylonBound = max(abs(rXZ - 13.5) - 1.35, p.y - 5.45);\n    if (dPylonBound < 0.30) {\n        vec3 qPylon = p;\n        qPylon.xz = domPolar(qPylon.xz, 6.0);\n        float dPylon = sdRoundBox(qPylon - vec3(13.5, 2.4, 0.0), vec3(0.55, 2.8, 0.95), 0.05);\n        res = minMat(res, vec2(dPylon, MAT_BASALT));\n    } else {\n        res = minMat(res, vec2(dPylonBound, MAT_BASALT));\n    }\n\n    return res;\n}\n\n// -----------------------------------------------------------------------------\n// Fast Tuned Raymarching & Shadows\n// -----------------------------------------------------------------------------\nvec2 marchPrimary(vec3 ro, vec3 rd, float tmin, float tmax) {\n    float t = tmin;\n    for (int i = ZERO; i < 84; i++) {\n        vec2 h = map(ro + rd * t);\n        if (abs(h.x) < max(0.0008 * t, 0.0004)) return vec2(t, h.y);\n        t += h.x;\n        if (t > tmax) break;\n    }\n    return vec2(-1.0, 0.0);\n}\n\nvec2 marchReflection(vec3 ro, vec3 rd, float tmin, float tmax) {\n    float t = tmin;\n    for (int i = ZERO; i < 38; i++) {\n        vec2 h = map(ro + rd * t);\n        if (abs(h.x) < max(0.0028 * t, 0.0018)) return vec2(t, h.y);\n        t += h.x * 1.05;\n        if (t > tmax) break;\n    }\n    return vec2(-1.0, 0.0);\n}\n\nfloat shadowFast(vec3 ro, vec3 rd, float tmin, float tmax, float k) {\n    float res = 1.0;\n    float t = tmin;\n    for (int i = ZERO; i < 26; i++) {\n        float h = map(ro + rd * t).x;\n        if (h < 0.001) return 0.0;\n        res = min(res, k * h / t);\n        t += clamp(h, 0.025, 0.75);\n        if (res < 0.01 || t > tmax) break;\n    }\n    res = clamp(res, 0.0, 1.0);\n    return res * res * (3.0 - 2.0 * res);\n}\n\n// -----------------------------------------------------------------------------\n// Material & Surface Shading\n// -----------------------------------------------------------------------------\nvoid getMaterial(vec3 p, vec3 n, float id, out vec3 albedo, out float roughness, out float metallic, out vec3 emissive) {\n    emissive = vec3(0.0);\n\n    if (id < 1.5) {\n        float grain = fbm(p.xz * 2.2 + p.y * 1.4, 2);\n        float bands = smoothstep(0.0, 0.06, abs(fract(p.y * 1.65) - 0.5));\n        vec3 baseCol = srgbToLinear(vec3(0.65, 0.63, 0.60));\n        albedo = baseCol * (0.88 + 0.12 * grain) * mix(0.91, 1.0, bands);\n        roughness = clamp(0.76 - 0.12 * grain, 0.54, 0.90);\n        metallic = 0.0;\n\n        if (uPillarPulse > 0.005 && p.y > 0.55 && p.y < 3.95) {\n            float rXZ = length(p.xz);\n            if (rXZ > 1.55 && rXZ < 2.35) {\n                float ang = atan(p.z, p.x + 1e-6);\n                float dAng = abs(atan(sin(ang - uPillarAngle), cos(ang - uPillarAngle)));\n                float colMask = 1.0 - smoothstep(0.08, 0.32, dAng);\n                float waveY = 1.0 - smoothstep(0.0, 0.5, abs(p.y - (0.65 + (1.0 - uPillarPulse) * 3.2)));\n                vec3 pCol = pitchColor(fract(uPillarAngle / TAU + 0.5));\n                emissive = pCol * colMask * uPillarPulse * (1.4 + 2.8 * waveY);\n            }\n        }\n    } else if (id < 2.5) {\n        albedo = srgbToLinear(vec3(0.86, 0.70, 0.40));\n        roughness = 0.26;\n        metallic = 0.96;\n        emissive = blackbody(2700.0) * (0.28 * uCorePulse + 0.15 * uAudio.y);\n    } else if (id < 3.5) {\n        albedo = srgbToLinear(vec3(0.96, 0.68, 0.28));\n        roughness = 0.12;\n        metallic = 0.1;\n        vec3 coreTint = mix(blackbody(2550.0), pitchColor(0.55), clamp(uMood * 0.38, 0.0, 0.75));\n        emissive = coreTint * (4.4 + 7.2 * uCorePulse + 4.0 * uAudio.x);\n    } else {\n        albedo = srgbToLinear(vec3(0.15, 0.16, 0.19));\n        roughness = 0.80;\n        metallic = 0.0;\n    }\n}\n\nvec3 evalSky(vec3 rd, vec3 sunDir, float pixelAngle) {\n    vec3 sky = simpleSky(rd, sunDir) * mix(0.82, 0.52, clamp(uMood * 0.5, 0.0, 1.0));\n\n    vec3 warmH = srgbToLinear(vec3(0.95, 0.64, 0.40));\n    vec3 indigoH = srgbToLinear(vec3(0.55, 0.46, 0.82));\n    vec3 auroraH = srgbToLinear(vec3(0.32, 0.80, 0.72));\n    vec3 moodTint = (uMood < 1.0) ? mix(warmH, indigoH, uMood) : mix(indigoH, auroraH, uMood - 1.0);\n\n    sky += moodTint * (0.36 + 0.22 * uAudio.y) * pow(1.0 - max(rd.y, 0.0), 5.0);\n    sky += sunDisk(rd, sunDir, 0.025, pixelAngle) * blackbody(4100.0) * 16.0;\n    return sky;\n}\n\nvec3 shadeHit(vec3 p, vec3 n, vec3 v, float id, vec3 sunDir, bool isReflection) {\n    vec3 albedo, emissive;\n    float roughness, metallic;\n    getMaterial(p, n, id, albedo, roughness, metallic, emissive);\n\n    float ao = isReflection ? 0.85 : calcAO(p, n, 0.35);\n    float sh = isReflection ? 1.0 : shadowFast(p + n * 0.02, sunDir, 0.05, 16.0, 12.0);\n\n    vec3 sunCol = blackbody(4200.0) * 2.85;\n    vec3 col = shadePBR(n, v, sunDir, albedo, roughness, metallic) * sunCol * sh;\n\n    // Resonant crystal core point light\n    vec3 corePos = getCorePos(iTime);\n    vec3 toCore = corePos - p;\n    float coreDist2 = dot(toCore, toCore);\n    float coreDist = sqrt(max(coreDist2, 1e-4));\n    vec3 lCore = toCore / coreDist;\n    float coreAtten = 1.0 / (coreDist2 + 0.50);\n    float coreSh = (isReflection || id > 2.5) ? 1.0 : shadowFast(p + n * 0.02, lCore, 0.08, max(coreDist - 0.55, 0.10), 8.0);\n    vec3 coreTint = mix(blackbody(2450.0), pitchColor(0.55), clamp(uMood * 0.35, 0.0, 0.7));\n    vec3 coreCol = coreTint * (5.2 + 9.5 * uCorePulse + 5.8 * uAudio.x) * coreAtten;\n    col += shadePBR(n, v, lCore, albedo, roughness, metallic) * coreCol * coreSh;\n\n    // Hemisphere ambient fill + split-sum environment specular\n    vec3 skyFill = srgbToLinear(vec3(0.28, 0.38, 0.56)) * 0.55;\n    vec3 groundFill = srgbToLinear(vec3(0.20, 0.17, 0.15)) * 0.30;\n    vec3 diffAmb = hemisphereLight(n, skyFill, groundFill) * albedo * (1.0 - metallic);\n\n    vec3 rDir = reflect(-v, n);\n    vec3 envSpecCol = evalSky(rDir, sunDir, 0.02);\n    vec3 f0 = mix(vec3(0.04), albedo, metallic);\n    vec3 specAmb = envSpecCol * envBRDFApprox(f0, max(dot(n, v), 0.0), roughness);\n\n    col += (diffAmb + specAmb) * ao;\n\n    if (id > 2.5 && id < 3.5) {\n        float rim = rimLight(n, v, 2.0);\n        col += emissive * (0.75 + (0.9 + 0.8 * uAudio.z) * rim);\n    } else {\n        col += emissive;\n    }\n\n    return col;\n}\n\n// Fast analytic water normals + 8 interactive sonic ripples\nvoid evalWater(vec3 p, float t, out vec3 normalOut, out vec3 ringGlowOut) {\n    float rCenter = length(p.xz);\n    float baseAmp = 0.011 + 0.015 * uAudio.x;\n    float basePhase = rCenter * 4.2 - t * 1.7;\n    float dwdr = (4.2 * cos(basePhase) - 0.15 * sin(basePhase)) * exp(-rCenter * 0.16) * baseAmp;\n    vec2 grad = (p.xz / max(rCenter, 0.001)) * dwdr;\n\n    ringGlowOut = vec3(0.0);\n    for (int i = 0; i < 8; i++) {\n        vec4 rp = uRipples[i];\n        float age = t - rp.z;\n        if (rp.z > -10.0 && age > 0.0 && age < 6.0) {\n            vec2 delta = p.xz - rp.xy;\n            float d = length(delta);\n            float front = age * 3.4;\n            float distFromFront = d - front;\n            if (abs(distFromFront) < 2.2) {\n                float env = exp(-distFromFront * distFromFront * 1.45) * exp(-age * 0.58);\n                float k = 11.5;\n                float s = sin(distFromFront * k);\n                float c = cos(distFromFront * k);\n                float slope = (k * c - 2.9 * distFromFront * s) * env * 0.028;\n                grad += (delta / max(d, 0.001)) * slope;\n                float crest = smoothstep(0.45, 1.0, c) * env;\n                ringGlowOut += pitchColor(rp.w) * crest * 1.35;\n            }\n        }\n    }\n\n    // Fast analytic micro-ripples (replaces 3x fBm finite differences)\n    vec2 d1 = vec2(0.86, 0.51);\n    vec2 d2 = vec2(-0.42, 0.91);\n    float p1 = dot(p.xz, d1) * 2.1 + t * 0.75;\n    float p2 = dot(p.xz, d2) * 3.4 - t * 0.95;\n    grad += d1 * (cos(p1) * 0.018) + d2 * (cos(p2) * 0.014);\n\n    float fade = exp(-rCenter * 0.032);\n    normalOut = normalize(vec3(-grad.x * fade, 1.0, -grad.y * fade));\n}\n\nvec3 coreHalo(vec3 ro, vec3 rd, float maxT, float t) {\n    vec3 corePos = getCorePos(t);\n    vec3 oc = corePos - ro;\n    float proj = clamp(dot(oc, rd), 0.0, maxT);\n    vec3 closest = ro + rd * proj;\n    float d = length(closest - corePos);\n    float glow = exp(-d * 2.1) * 0.42 + exp(-d * 6.0) * 0.60;\n    float power = 0.90 + 1.45 * uCorePulse + 0.95 * uAudio.x;\n    vec3 coreTint = mix(blackbody(2400.0), pitchColor(0.55), clamp(uMood * 0.35, 0.0, 0.7));\n    return coreTint * glow * power;\n}\n\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    vec2 uv = (2.0 * fragCoord - iResolution.xy) / iResolution.y;\n    float t = iTime;\n\n    vec3 ro = uCamPos;\n    vec3 target = uCamTarget;\n    float focal = fovToFocal(CAM_FOV_DEG - 1.2 * uCorePulse);\n    mat3 cam = cameraMatrix(ro, target, 0.0);\n    vec3 rd = cameraRay(cam, uv, focal);\n    float pixelAngle = 2.0 / (iResolution.y * focal);\n    vec3 sunDir = getSunDir();\n\n    vec2 hit = marchPrimary(ro, rd, 0.05, 48.0);\n    float tScene = hit.x;\n    float tWater = iPlane(ro, rd, vec3(0.0, 1.0, 0.0), 0.0);\n    bool hitScene = (tScene > 0.0);\n    bool hitWater = (tWater > 0.0 && tWater < 48.0 && (!hitScene || tWater < tScene));\n\n    vec3 col = evalSky(rd, sunDir, pixelAngle);\n    float tFinal = 48.0;\n\n    if (hitWater) {\n        tFinal = tWater;\n        vec3 wp = ro + rd * tWater;\n        vec3 wn, ringGlow;\n        evalWater(wp, t, wn, ringGlow);\n        vec3 v = -rd;\n\n        vec3 rDir = reflect(rd, wn);\n        vec3 reflCol = evalSky(rDir, sunDir, pixelAngle * 2.0);\n        // Only march water reflection if ray points near sanctuary/pylons\n        if (tWater < 28.0) {\n            vec2 rHit = marchReflection(wp + wn * 0.04, rDir, 0.06, 26.0);\n            if (rHit.x > 0.0) {\n                vec3 rp = wp + wn * 0.04 + rDir * rHit.x;\n                vec3 rn = calcNormal(rp, max(0.002, 0.0014 * rHit.x));\n                reflCol = shadeHit(rp, rn, -rDir, rHit.y, sunDir, true);\n                float rFog = heightFog(wp, rDir, rHit.x, FOG_DENSITY, FOG_FALLOFF);\n                reflCol = mix(reflCol, evalSky(rDir, sunDir, 0.02), rFog);\n            }\n            reflCol += coreHalo(wp, rDir, (rHit.x > 0.0) ? rHit.x : 22.0, t) * 0.72;\n        }\n\n        vec3 waterBase = srgbToLinear(vec3(0.020, 0.038, 0.056));\n        vec3 F = fresnelSchlick(max(dot(wn, v), 0.0), vec3(0.02));\n        col = mix(waterBase, reflCol, clamp(F.x * 1.18, 0.03, 0.98));\n\n        // Shadow on water only near sanctuary footprint\n        if (length(wp.xz) < 12.0) {\n            float wSh = shadowFast(wp + wn * 0.03, sunDir, 0.08, 12.0, 9.0);\n            col *= mix(0.68, 1.0, wSh);\n        }\n        col += ringGlow;\n    } else if (hitScene) {\n        tFinal = tScene;\n        vec3 pHit = ro + rd * tScene;\n        vec3 n = calcNormal(pHit, max(0.0008, 0.0007 * tScene));\n        col = shadeHit(pHit, n, -rd, hit.y, sunDir, false);\n    }\n\n    col += coreHalo(ro, rd, tFinal, t);\n    float fogAmt = heightFog(ro, rd, tFinal, FOG_DENSITY, FOG_FALLOFF);\n    vec3 fogCol = evalSky(normalize(vec3(rd.x, max(rd.y, 0.02), rd.z)), sunDir, 0.04);\n    col = mix(col, fogCol, fogAmt);\n\n    col *= vignette(uv, focal);\n    col *= EXPOSURE;\n    col = tonemapAgX(col);\n    col = linearToSrgb(col);\n    col += ditherTPDF(fragCoord, iFrame);\n\n    fragColor = vec4(saturate(col), 1.0);\n}\n";
+
+    // =========================================================================
+    // 1. Musical Scales & Procedural Web Audio Synthesizer Engine
+    // =========================================================================
+    const SCALES = [
+      {
+        name: "五声 · 暮金",
+        mood: 0.0,
+        // D Major Pentatonic across 2 octaves (MIDI)
+        midi: [50, 52, 54, 57, 59, 62, 64, 66, 69, 71, 74, 76, 78, 81],
+        chord: [50, 57, 62, 66, 74],
+        drone: [38, 45, 50],
+      },
+      {
+        name: "平调 · 靛夜",
+        mood: 1.0,
+        // Japanese Hirajoshi (D E F A Bb)
+        midi: [50, 52, 53, 57, 58, 62, 64, 65, 69, 70, 74, 76, 77, 81],
+        chord: [50, 57, 62, 65, 74],
+        drone: [38, 45, 53],
+      },
+      {
+        name: "利底亚 · 极光",
+        mood: 2.0,
+        // F Lydian dreamy (F G A B C D E)
+        midi: [53, 55, 57, 59, 60, 62, 64, 65, 67, 69, 71, 72, 74, 76],
+        chord: [53, 60, 64, 67, 71],
+        drone: [41, 48, 57],
+      },
+    ];
+
+    const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+    function midiToFreq(m) { return 440 * Math.pow(2, (m - 69) / 12); }
+    function midiToName(m) { return NOTE_NAMES[m % 12] + (Math.floor(m / 12) - 1); }
+
+    class SanctuarySynth {
+      constructor() {
+        this.ctx = null;
+        this.master = null;
+        this.reverb = null;
+        this.analyser = null;
+        this.freqData = null;
+        this.droneNodes = null;
+        this.droneOn = false;
+        this.scaleIdx = 0;
+      }
+
+      init() {
+        if (this.ctx) {
+          if (this.ctx.state === "suspended") this.ctx.resume();
+          return;
+        }
+        const AC = window.AudioContext || window.webkitAudioContext;
+        this.ctx = new AC();
+
+        // Master chain: dry + lush procedural convolution reverb -> warm lowpass -> compressor -> analyser -> speakers
+        this.master = this.ctx.createGain();
+        this.master.gain.value = 0.72;
+
+        const lp = this.ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.value = 6800;
+        lp.Q.value = 0.7;
+
+        const comp = this.ctx.createDynamicsCompressor();
+        comp.threshold.value = -14;
+        comp.knee.value = 18;
+        comp.ratio.value = 4;
+        comp.attack.value = 0.006;
+        comp.release.value = 0.25;
+
+        this.analyser = this.ctx.createAnalyser();
+        this.analyser.fftSize = 256;
+        this.analyser.smoothingTimeConstant = 0.78;
+        this.freqData = new Uint8Array(this.analyser.frequencyBinCount);
+
+        // Procedural 3.2s stereo shimmer hall reverb impulse
+        const sr = this.ctx.sampleRate;
+        const len = Math.floor(sr * 3.2);
+        const ir = this.ctx.createBuffer(2, len, sr);
+        for (let ch = 0; ch < 2; ch++) {
+          const data = ir.getChannelData(ch);
+          for (let i = 0; i < len; i++) {
+            const t = i / len;
+            const env = Math.pow(1 - t, 2.7) * Math.min(1, i / (sr * 0.025));
+            data[i] = (Math.random() * 2 - 1) * env * 0.55;
+          }
+        }
+        this.reverb = this.ctx.createConvolver();
+        this.reverb.buffer = ir;
+
+        this.wetGain = this.ctx.createGain();
+        this.wetGain.gain.value = 0.52;
+
+        this.master.connect(lp);
+        this.master.connect(this.reverb);
+        this.reverb.connect(this.wetGain);
+        this.wetGain.connect(lp);
+
+        lp.connect(comp);
+        comp.connect(this.analyser);
+        this.analyser.connect(this.ctx.destination);
+      }
+
+      // Voice 1: Water Droplet Harp Pluck
+      playWaterNote(normPitch, pan = 0) {
+        this.init();
+        const scale = SCALES[this.scaleIdx].midi;
+        const idx = Math.max(0, Math.min(scale.length - 1, Math.floor(normPitch * scale.length)));
+        const midi = scale[idx];
+        const freq = midiToFreq(midi);
+        const now = this.ctx.currentTime;
+
+        const panner = this.ctx.createStereoPanner();
+        panner.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+        panner.connect(this.master);
+
+        const osc = this.ctx.createOscillator();
+        const over = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        const gOver = this.ctx.createGain();
+
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(freq * 1.015, now);
+        osc.frequency.exponentialRampToValueAtTime(freq, now + 0.045);
+
+        over.type = "triangle";
+        over.frequency.setValueAtTime(freq * 2.0, now);
+
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.20, now + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 2.1);
+
+        gOver.gain.setValueAtTime(0.0001, now);
+        gOver.gain.linearRampToValueAtTime(0.05, now + 0.008);
+        gOver.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+
+        osc.connect(g);
+        over.connect(gOver);
+        g.connect(panner);
+        gOver.connect(panner);
+
+        osc.start(now);
+        over.start(now);
+        osc.stop(now + 2.2);
+        over.stop(now + 0.75);
+        return midiToName(midi);
+      }
+
+      // Voice 2: Sanctuary Pillar FM Bell / Glass Chime (pillar 0..7)
+      playPillar(pillarIdx, pan = 0) {
+        this.init();
+        const scale = SCALES[this.scaleIdx].midi;
+        const midi = scale[Math.min(scale.length - 1, pillarIdx + 2)];
+        const freq = midiToFreq(midi);
+        const now = this.ctx.currentTime;
+
+        const panner = this.ctx.createStereoPanner();
+        panner.pan.value = Math.max(-0.85, Math.min(0.85, pan));
+        panner.connect(this.master);
+
+        // FM modulator for crystalline bronze-bell attack
+        const carrier = this.ctx.createOscillator();
+        const mod = this.ctx.createOscillator();
+        const modGain = this.ctx.createGain();
+        const env = this.ctx.createGain();
+
+        carrier.type = "sine";
+        carrier.frequency.setValueAtTime(freq, now);
+
+        mod.type = "sine";
+        mod.frequency.setValueAtTime(freq * 2.756, now);
+        modGain.gain.setValueAtTime(freq * 1.35, now);
+        modGain.gain.exponentialRampToValueAtTime(0.5, now + 0.48);
+
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.28, now + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 3.4);
+
+        mod.connect(modGain);
+        modGain.connect(carrier.frequency);
+        carrier.connect(env);
+        env.connect(panner);
+
+        carrier.start(now);
+        mod.start(now);
+        carrier.stop(now + 3.5);
+        mod.stop(now + 0.55);
+        return midiToName(midi);
+      }
+
+      // Voice 3: Floating Crystal Core Singing Bowl Chord
+      playCrystalChord() {
+        this.init();
+        const chord = SCALES[this.scaleIdx].chord;
+        const now = this.ctx.currentTime;
+
+        chord.forEach((midi, i) => {
+          const freq = midiToFreq(midi);
+          const osc1 = this.ctx.createOscillator();
+          const osc2 = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          const pan = this.ctx.createStereoPanner();
+
+          osc1.type = i === 0 ? "triangle" : "sine";
+          osc2.type = "sine";
+          osc1.frequency.setValueAtTime(freq, now);
+          // Subtle binaural shimmer detune
+          osc2.frequency.setValueAtTime(freq + 0.75 + i * 0.25, now);
+
+          pan.pan.value = (i / (chord.length - 1) - 0.5) * 0.9;
+          const peak = i === 0 ? 0.16 : 0.085;
+          const onset = now + i * 0.035;
+
+          g.gain.setValueAtTime(0.0001, onset);
+          g.gain.linearRampToValueAtTime(peak, onset + 0.12);
+          g.gain.exponentialRampToValueAtTime(0.0001, onset + 4.8);
+
+          osc1.connect(g);
+          osc2.connect(g);
+          g.connect(pan);
+          pan.connect(this.master);
+
+          osc1.start(onset);
+          osc2.start(onset);
+          osc1.stop(onset + 5.0);
+          osc2.stop(onset + 5.0);
+        });
+      }
+
+      toggleDrone(forceState) {
+        this.init();
+        const next = typeof forceState === "boolean" ? forceState : !this.droneOn;
+        if (this.droneNodes) {
+          const now = this.ctx.currentTime;
+          this.droneNodes.gain.gain.cancelScheduledValues(now);
+          this.droneNodes.gain.gain.setValueAtTime(this.droneNodes.gain.gain.value, now);
+          this.droneNodes.gain.gain.linearRampToValueAtTime(0.0001, now + 0.9);
+          const oldOscs = this.droneNodes.oscs;
+          setTimeout(() => oldOscs.forEach((o) => { try { o.stop(); } catch (_) {} }), 1000);
+          this.droneNodes = null;
+        }
+        this.droneOn = next;
+        if (this.droneOn) {
+          const now = this.ctx.currentTime;
+          const notes = SCALES[this.scaleIdx].drone;
+          const g = this.ctx.createGain();
+          const filt = this.ctx.createBiquadFilter();
+          filt.type = "lowpass";
+          filt.frequency.value = 420;
+          g.gain.setValueAtTime(0.0001, now);
+          g.gain.linearRampToValueAtTime(0.11, now + 1.8);
+          filt.connect(g);
+          g.connect(this.master);
+
+          const oscs = notes.map((m, idx) => {
+            const o = this.ctx.createOscillator();
+            o.type = idx === 0 ? "triangle" : "sine";
+            o.frequency.value = midiToFreq(m);
+            o.connect(filt);
+            o.start(now);
+            return o;
+          });
+          this.droneNodes = { gain: g, oscs };
+        }
+        return this.droneOn;
+      }
+
+      setScale(idx) {
+        this.scaleIdx = idx;
+        if (this.droneOn) this.toggleDrone(true);
+      }
+
+      getLevels() {
+        if (!this.analyser || !this.freqData) return [0, 0, 0, 0];
+        this.analyser.getByteFrequencyData(this.freqData);
+        const avg = (a, b) => {
+          let s = 0;
+          for (let i = a; i < b; i++) s += this.freqData[i];
+          return s / ((b - a) * 255);
+        };
+        const bass = Math.min(1, avg(1, 8) * 1.45);
+        const mid  = Math.min(1, avg(8, 32) * 1.55);
+        const high = Math.min(1, avg(32, 96) * 1.85);
+        const energy = Math.min(1, (bass * 0.5 + mid * 0.35 + high * 0.15) * 1.2);
+        return [bass, mid, high, energy];
+      }
+    }
+
+    const synth = new SanctuarySynth();
+
+    // =========================================================================
+    // 2. WebGL2 Setup
+    // =========================================================================
+    const canvas = document.getElementById("gl");
+    const gl = canvas.getContext("webgl2", { antialias: false, powerPreference: "high-performance" });
+    const errorEl = document.getElementById("error");
+    const fpsEl = document.getElementById("fps");
+    const notePill = document.getElementById("notePill");
+    const mBass = document.getElementById("mBass");
+    const mMid = document.getElementById("mMid");
+    const mHigh = document.getElementById("mHigh");
+
+    function showError(msg) {
+      errorEl.style.display = "block";
+      errorEl.textContent = msg;
+    }
+    if (!gl) {
+      showError("WebGL2 is not supported in this browser.");
+      throw new Error("WebGL2 not supported");
+    }
+
+    const VERT_SRC = `#version 300 es
+precision highp float;
+const vec2 VERTS[3] = vec2[3](vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+void main() {
+  gl_Position = vec4(VERTS[gl_VertexID], 0.0, 1.0);
+}`;
+
+    const FRAG_SRC = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform int iFrame;
+uniform vec3 uCamPos;
+uniform vec3 uCamTarget;
+uniform vec4 uAudio;
+uniform vec4 uRipples[8];
+uniform float uCorePulse;
+uniform float uPillarAngle;
+uniform float uPillarPulse;
+uniform float uMood;
+out vec4 _fragColor;
+${SHADER_BODY}
+void main() {
+  mainImage(_fragColor, gl_FragCoord.xy);
+}`;
+
+    function compile(type, src) {
+      const s = gl.createShader(type);
+      gl.shaderSource(s, src);
+      gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(s);
+        gl.deleteShader(s);
+        throw new Error(log);
+      }
+      return s;
+    }
+
+    let program = null;
+    let locs = {};
+    try {
+      const vs = compile(gl.VERTEX_SHADER, VERT_SRC);
+      const fs = compile(gl.FRAGMENT_SHADER, FRAG_SRC);
+      program = gl.createProgram();
+      gl.attachShader(program, vs);
+      gl.attachShader(program, fs);
+      gl.linkProgram(program);
+      gl.deleteShader(vs);
+      gl.deleteShader(fs);
+      if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(program));
+      }
+      locs = {
+        iResolution: gl.getUniformLocation(program, "iResolution"),
+        iTime: gl.getUniformLocation(program, "iTime"),
+        iFrame: gl.getUniformLocation(program, "iFrame"),
+        uCamPos: gl.getUniformLocation(program, "uCamPos"),
+        uCamTarget: gl.getUniformLocation(program, "uCamTarget"),
+        uAudio: gl.getUniformLocation(program, "uAudio"),
+        uRipples: gl.getUniformLocation(program, "uRipples"),
+        uCorePulse: gl.getUniformLocation(program, "uCorePulse"),
+        uPillarAngle: gl.getUniformLocation(program, "uPillarAngle"),
+        uPillarPulse: gl.getUniformLocation(program, "uPillarPulse"),
+        uMood: gl.getUniformLocation(program, "uMood"),
+      };
+    } catch (err) {
+      showError("Shader error:\n\n" + err.message);
+      throw err;
+    }
+
+    // =========================================================================
+    // 3. Camera Math & Exact 3D Raycasting (matches GLSL cameraMatrix/fovToFocal)
+    // =========================================================================
+    let camYaw = 0.52;
+    let camPitch = 0.25;
+    let camDist = 9.4;
+    const camTarget = [0.0, 2.05, 0.0];
+    let simTime = 0;
+    let corePulse = 0;
+    let pillarAngle = 0;
+    let pillarPulse = 0;
+    let targetMood = 0.0;
+    let currentMood = 0.0;
+
+    // 8 ripple slots: [worldX, worldZ, birthTime, pitchNorm]
+    const ripples = new Float32Array(8 * 4);
+    for (let i = 0; i < 8; i++) ripples[i * 4 + 2] = -99.0;
+    let rippleCursor = 0;
+
+    function addRipple(wx, wz, pitchNorm) {
+      const base = rippleCursor * 4;
+      ripples[base + 0] = wx;
+      ripples[base + 1] = wz;
+      ripples[base + 2] = simTime;
+      ripples[base + 3] = pitchNorm;
+      rippleCursor = (rippleCursor + 1) % 8;
+    }
+
+    function showNote(tag, detail) {
+      notePill.innerHTML = `<span class="accent">${tag}</span>${detail}`;
+    }
+
+    function normalize3(v) {
+      const l = Math.hypot(v[0], v[1], v[2]) || 1;
+      return [v[0] / l, v[1] / l, v[2] / l];
+    }
+    function cross3(a, b) {
+      return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    }
+    function dot3(a, b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+
+    function getCamPos() {
+      const cp = Math.cos(camPitch);
+      return [
+        camTarget[0] + Math.cos(camYaw) * cp * camDist,
+        Math.max(0.55, camTarget[1] + Math.sin(camPitch) * camDist - 0.30),
+        camTarget[2] + Math.sin(camYaw) * cp * camDist,
+      ];
+    }
+
+    function screenToRay(clientX, clientY) {
+      const rect = canvas.getBoundingClientRect();
+      const fx = clientX - rect.left;
+      const fy = rect.height - (clientY - rect.top);
+      const uvx = (2.0 * fx - rect.width) / rect.height;
+      const uvy = (2.0 * fy - rect.height) / rect.height;
+
+      const ro = getCamPos();
+      const w = normalize3([camTarget[0] - ro[0], camTarget[1] - ro[1], camTarget[2] - ro[2]]);
+      const u = normalize3(cross3(w, [0, 1, 0]));
+      const v = cross3(u, w);
+      const fov = 38.0 - 1.2 * corePulse;
+      const focal = 1.0 / Math.tan((fov * Math.PI) / 360.0);
+
+      const rd = normalize3([
+        u[0] * uvx + v[0] * uvy + w[0] * focal,
+        u[1] * uvx + v[1] * uvy + w[1] * focal,
+        u[2] * uvx + v[2] * uvy + w[2] * focal,
+      ]);
+      const pan = Math.max(-0.85, Math.min(0.85, (fx / rect.width) * 2 - 1));
+      return { ro, rd, pan };
+    }
+
+    function intersectSphere(ro, rd, center, radius) {
+      const oc = [ro[0] - center[0], ro[1] - center[1], ro[2] - center[2]];
+      const b = dot3(oc, rd);
+      const c = dot3(oc, oc) - radius * radius;
+      const disc = b * b - c;
+      if (disc < 0) return -1;
+      const t = -b - Math.sqrt(disc);
+      return t > 0 ? t : -1;
+    }
+
+    function strikePillar(idx, pan = 0) {
+      const angle = (idx / 8) * Math.PI * 2;
+      pillarAngle = angle;
+      pillarPulse = 1.0;
+      const px = Math.cos(angle) * 1.92;
+      const pz = Math.sin(angle) * 1.92;
+      addRipple(px, pz, idx / 8);
+      const note = synth.playPillar(idx, pan);
+      showNote(note, `石柱 #${idx + 1} · 编钟共鸣`);
+    }
+
+    function strikeCore() {
+      corePulse = 1.0;
+      addRipple(0, 0, 0.5);
+      synth.playCrystalChord();
+      showNote("CHORD", `悬浮晶体 · 颂钵和弦 (${SCALES[synth.scaleIdx].name})`);
+    }
+
+    function interactAt(clientX, clientY, isDrag = false) {
+      const { ro, rd, pan } = screenToRay(clientX, clientY);
+
+      // 1. Test Floating Crystal Core (click only so dragging over water stays fluid)
+      if (!isDrag) {
+        const coreY = 2.25 + 0.14 * Math.sin(simTime * 0.9);
+        if (intersectSphere(ro, rd, [0, coreY, 0], 0.92) > 0) {
+          strikeCore();
+          return;
+        }
+      }
+
+      // 2. Test 8 Radial Columns
+      let bestPillar = -1;
+      let bestT = 1e9;
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        const cx = Math.cos(ang) * 1.92;
+        const cz = Math.sin(ang) * 1.92;
+        // Ray vs vertical finite cylinder approx via closest approach to column axis
+        const dx = rd[0], dz = rd[2];
+        const len2 = dx * dx + dz * dz;
+        if (len2 < 1e-6) continue;
+        const t = ((cx - ro[0]) * dx + (cz - ro[2]) * dz) / len2;
+        if (t > 0 && t < bestT) {
+          const hx = ro[0] + rd[0] * t;
+          const hy = ro[1] + rd[1] * t;
+          const hz = ro[2] + rd[2] * t;
+          const distXZ = Math.hypot(hx - cx, hz - cz);
+          if (distXZ < 0.36 && hy > 0.55 && hy < 4.0) {
+            bestT = t;
+            bestPillar = i;
+          }
+        }
+      }
+      if (bestPillar >= 0) {
+        strikePillar(bestPillar, pan);
+        return;
+      }
+
+      // 3. Test Mirror Water Plane (y = 0)
+      if (rd[1] < -0.01) {
+        const tW = -ro[1] / rd[1];
+        if (tW > 0 && tW < 42.0) {
+          const wx = ro[0] + rd[0] * tW;
+          const wz = ro[2] + rd[2] * tW;
+          const distFromCenter = Math.hypot(wx, wz);
+          const pitchNorm = Math.max(0.0, Math.min(0.99, 1.0 - distFromCenter / 16.0));
+          addRipple(wx, wz, pitchNorm);
+          const note = synth.playWaterNote(pitchNorm, pan);
+          showNote(note, `水面涟漪 · (${wx.toFixed(1)}, ${wz.toFixed(1)})`);
+        }
+      }
+    }
+
+    // =========================================================================
+    // 4. Pointer, Keyboard & HUD Controls
+    // =========================================================================
+    let orbitMode = false;
+    let isOrbiting = false;
+    let isPlayingDrag = false;
+    let lastX = 0, lastY = 0;
+    let lastStrumTime = 0;
+
+    canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    canvas.addEventListener("pointerdown", (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (e.button === 2 || e.shiftKey || orbitMode) {
+        isOrbiting = true;
+      } else {
+        isPlayingDrag = true;
+        lastStrumTime = performance.now();
+        interactAt(e.clientX, e.clientY, false);
+      }
+    });
+
+    canvas.addEventListener("pointermove", (e) => {
+      if (isOrbiting) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        camYaw += dx * 0.0065;
+        camPitch = Math.max(0.06, Math.min(0.76, camPitch + dy * 0.005));
+        lastX = e.clientX;
+        lastY = e.clientY;
+      } else if (isPlayingDrag) {
+        const now = performance.now();
+        const distPx = Math.hypot(e.clientX - lastX, e.clientY - lastY);
+        if (now - lastStrumTime > 125 && distPx > 26) {
+          lastStrumTime = now;
+          lastX = e.clientX;
+          lastY = e.clientY;
+          interactAt(e.clientX, e.clientY, true);
+        }
+      }
+    });
+
+    canvas.addEventListener("pointerup", () => {
+      isOrbiting = false;
+      isPlayingDrag = false;
+    });
+
+    canvas.addEventListener("wheel", (e) => {
+      camDist = Math.max(6.2, Math.min(14.5, camDist + e.deltaY * 0.006));
+    }, { passive: true });
+
+    // Keyboard play: A S D F G H J K for pillars 1..8, Space for Crystal Core, 1/2/3 for scales
+    const KEY_TO_PILLAR = { a: 0, s: 1, d: 2, f: 3, g: 4, h: 5, j: 6, k: 7 };
+    window.addEventListener("keydown", (e) => {
+      if (e.repeat) return;
+      const k = e.key.toLowerCase();
+      if (k in KEY_TO_PILLAR) {
+        const idx = KEY_TO_PILLAR[k];
+        strikePillar(idx, (idx / 7) * 1.4 - 0.7);
+      } else if (e.code === "Space") {
+        e.preventDefault();
+        strikeCore();
+      } else if (k === "1" || k === "2" || k === "3") {
+        selectScale(Number(k) - 1);
+      }
+    });
+
+    function selectScale(idx) {
+      synth.setScale(idx);
+      targetMood = SCALES[idx].mood;
+      document.querySelectorAll("#scaleBtns button").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.scale) === idx);
+      });
+      showNote("SCALE", `已切换至 ${SCALES[idx].name}`);
+    }
+
+    document.querySelectorAll("#scaleBtns button").forEach((b) => {
+      b.onclick = () => selectScale(Number(b.dataset.scale));
+    });
+
+    const droneBtn = document.getElementById("droneBtn");
+    droneBtn.onclick = () => {
+      const on = synth.toggleDrone();
+      droneBtn.textContent = on ? "环境铺底音: 开" : "环境铺底音: 关";
+      droneBtn.classList.toggle("active", on);
+    };
+
+    const orbitBtn = document.getElementById("orbitBtn");
+    orbitBtn.onclick = () => {
+      orbitMode = !orbitMode;
+      orbitBtn.textContent = orbitMode ? "模式: 旋转视角" : "模式: 演奏";
+      orbitBtn.classList.toggle("active", orbitMode);
+      canvas.classList.toggle("orbit-mode", orbitMode);
+    };
+
+    const qualityModes = [
+      { label: "画质: 自动", auto: true, scale: 0.85 },
+      { label: "画质: 高清", auto: false, scale: 1.0 },
+      { label: "画质: 流畅", auto: false, scale: 0.65 },
+    ];
+    let resIdx = 0;
+    let dynamicScale = 0.82;
+    const resBtn = document.getElementById("resBtn");
+    resBtn.onclick = () => {
+      resIdx = (resIdx + 1) % qualityModes.length;
+      resBtn.textContent = qualityModes[resIdx].label;
+      if (qualityModes[resIdx].auto) dynamicScale = 0.82;
+      resize();
+    };
+
+    // =========================================================================
+    // 5. Render Loop (with Auto-60FPS Adaptive Resolution)
+    // =========================================================================
+    function resize() {
+      const mode = qualityModes[resIdx];
+      const baseDpr = Math.min(window.devicePixelRatio || 1, mode.auto ? 1.0 : 1.35);
+      const scale = mode.auto ? dynamicScale : mode.scale;
+      let w = Math.max(320, Math.floor(window.innerWidth * baseDpr * scale));
+      let h = Math.max(180, Math.floor(window.innerHeight * baseDpr * scale));
+      // Keep internal buffer bounded on 4K displays in Auto mode for silky 60fps
+      if (mode.auto && w > 1280) {
+        const ratio = 1280 / w;
+        w = 1280;
+        h = Math.max(180, Math.floor(h * ratio));
+      }
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener("resize", resize);
+
+    const vao = gl.createVertexArray();
+    gl.bindVertexArray(vao);
+    resize();
+
+    let lastNow = performance.now();
+    let frame = 0;
+    let fpsFrames = 0;
+    let fpsAccum = 0;
+
+    function render(now) {
+      const dt = Math.min((now - lastNow) * 0.001, 0.1);
+      lastNow = now;
+      simTime += dt;
+
+      // Gentle ambient drift when not orbiting
+      if (!isOrbiting) camYaw += dt * 0.045;
+
+      // Smooth decays for visual resonance
+      corePulse *= Math.exp(-dt * 1.45);
+      pillarPulse *= Math.exp(-dt * 1.35);
+      currentMood += (targetMood - currentMood) * Math.min(1, dt * 3.0);
+
+      // Real-time audio levels from Web Audio AnalyserNode fed back into Shader
+      const [bass, mid, high, energy] = synth.getLevels();
+      mBass.style.width = Math.round(bass * 100) + "%";
+      mMid.style.width = Math.round(mid * 100) + "%";
+      mHigh.style.width = Math.round(high * 100) + "%";
+
+      fpsFrames++;
+      fpsAccum += dt;
+      if (fpsAccum >= 0.5) {
+        const fps = fpsFrames / fpsAccum;
+        fpsEl.textContent = Math.round(fps) + " FPS";
+        if (qualityModes[resIdx].auto) {
+          if (fps < 44 && dynamicScale > 0.52) {
+            dynamicScale = Math.max(0.52, dynamicScale - 0.08);
+            resize();
+          } else if (fps > 56 && dynamicScale < 1.0) {
+            dynamicScale = Math.min(1.0, dynamicScale + 0.04);
+            resize();
+          }
+        }
+        fpsFrames = 0;
+        fpsAccum = 0;
+      }
+
+      const camPos = getCamPos();
+      gl.useProgram(program);
+      gl.uniform3f(locs.iResolution, canvas.width, canvas.height, 1.0);
+      gl.uniform1f(locs.iTime, simTime);
+      gl.uniform1i(locs.iFrame, frame++);
+      gl.uniform3f(locs.uCamPos, camPos[0], camPos[1], camPos[2]);
+      gl.uniform3f(locs.uCamTarget, camTarget[0], camTarget[1], camTarget[2]);
+      gl.uniform4f(locs.uAudio, bass, mid, high, energy);
+      gl.uniform4fv(locs.uRipples, ripples);
+      gl.uniform1f(locs.uCorePulse, corePulse);
+      gl.uniform1f(locs.uPillarAngle, pillarAngle);
+      gl.uniform1f(locs.uPillarPulse, pillarPulse);
+      gl.uniform1f(locs.uMood, currentMood);
+
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      requestAnimationFrame(render);
+    }
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
